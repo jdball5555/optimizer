@@ -80,9 +80,6 @@ class FocusSession {
 
 /// Your focus sessions (optimizer/{uid}/focusSessions), every start, pause,
 /// resume and end timestamped. One can be going at a time, on any device.
-///
-/// While one runs with a goal, optimizer/{uid}.focusAlert says when the goal
-/// is reached, so the server can notify you then (functions: pollFocusAlerts).
 class FocusStore extends ChangeNotifier with DisposeSafe {
   FocusStore(this.uid) {
     _sub = _sessions.orderBy('startedAt', descending: true).limit(60).snapshots().listen((s) {
@@ -138,7 +135,6 @@ class FocusStore extends ChangeNotifier with DisposeSafe {
       'focusedSeconds': 0,
       'pausedSeconds': 0,
     });
-    await _alert(s, now);
   }
 
   Future<void> pause() => _mark('pause', 'paused');
@@ -160,23 +156,6 @@ class FocusStore extends ChangeNotifier with DisposeSafe {
       if (state == 'done') 'endedAt': Timestamp.fromDate(now),
       'updatedAt': Timestamp.fromDate(now),
     });
-    await _alert(next, now);
-  }
-
-  /// Tells the server when this session's goal is reached (or that it
-  /// needn't say anything, when it's paused, done or has no goal).
-  Future<void> _alert(FocusSession s, DateTime now) async {
-    final planned = s.planned;
-    final left = planned == null ? null : planned - s.focusedAt(now);
-    try {
-      await _doc.set({
-        'focusAlert': s.running && left != null && left > Duration.zero
-            ? {'at': Timestamp.fromDate(now.add(left)), 'title': s.title, 'session': s.id, 'minutes': s.plannedMinutes}
-            : null,
-      }, SetOptions(merge: true));
-    } catch (_) {
-      // The session itself is saved; only the reminder is missing.
-    }
   }
 
   Future<void> delete(FocusSession s) => _sessions.doc(s.id).delete();

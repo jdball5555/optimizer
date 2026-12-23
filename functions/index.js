@@ -5,7 +5,7 @@
 //   axisCalendar/{uid}/canvasItems/{itemId}   one assignment or event, shown on the calendar as a task
 //   axisCalendar/{uid}/devices/{deviceId}     browsers and phones to notify
 //
-// With premium beta, pollCanvasFeeds downloads each feed every minute, writes
+// With premium beta, pollCalendars downloads each feed every minute, writes
 // what changed and notifies about new assignments and moved due dates. A
 // check where nothing changed costs one Firestore read per feed and no
 // writes. Without it, feeds are checked only when the app asks
@@ -358,62 +358,45 @@ exports.sendTestNotification = onCall(async (request) => {
   return { sent };
 });
 
-// ---------------------------------------------------------------- every minute
-
-exports.pollCanvasFeeds = onSchedule(
-  { schedule: "every 1 minutes", timeoutSeconds: 55, memory: "256MiB", retryCount: 0, maxInstances: 1 },
-  async () => {
-    const all = (await db.collectionGroup("canvasFeeds").get()).docs
-      .filter((d) => d.ref.parent.parent && d.ref.parent.parent.parent.id === "axisCalendar");
-    // Only premium beta's feeds: everyone else's are checked when they ask.
-    const premium = await premiumUids([...new Set(all.map((d) => d.ref.parent.parent.id))]);
-    const feeds = all.filter((d) => premium.has(d.ref.parent.parent.id));
-    let i = 0;
-    const worker = async () => {
-      while (i < feeds.length) {
-        const d = feeds[i++];
-        try {
-          await announce(await syncFeed(d.ref, d.data()));
-        } catch (e) {
-          logger.info("feed check failed", { feed: d.ref.path, message: e.message });
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(5, feeds.length) }, worker));
-  },
-);
-
-// ---------------------------------------------------------------- focus time
-
-// While a focus session with a goal is running, the app keeps
-// optimizer/{uid}.focusAlert set to when the goal is reached (and clears it on
-// pause or end). This sends the "goal reached" notification then, even with
-// the app closed.
-exports.pollFocusAlerts = onSchedule(
-  { schedule: "every 1 minutes", timeoutSeconds: 50, memory: "256MiB", retryCount: 0, maxInstances: 1 },
-  async () => {
-    const due = await db.collection("optimizer").where("focusAlert.at", "<=", Timestamp.now()).get();
-    for (const d of due.docs) {
-      const a = d.data().focusAlert || {};
-      // Cleared first, so it's only ever sent once.
-      await d.ref.update({ focusAlert: null });
-      const what = a.title ? ` on ${a.title}` : "";
-      try {
-        await notifyUser(d.id, () => [{
-          title: "Focus goal reached",
-          body: `${a.minutes ? `${a.minutes} min` : "Your session"} of focus${what}. Keep going, or take a break.`,
-          data: { type: "focus", session: String(a.session || "") },
-        }]);
-      } catch (e) {
-        logger.warn("focus alert failed", { uid: d.id, message: e.message });
-      }
-    }
-  },
-);
-
 // ---------------------------------------------------------------- Google Calendar
 
-Object.assign(exports, require("./google"));
+const { checkGoogleCalendars, googleSecrets, ...googleFunctions } = require("./google");
+Object.assign(exports, googleFunctions);
+
+// ---------------------------------------------------------------- every minute
+
+/** Checks every premium beta Canvas feed. */
+async function checkCanvasFeeds() {
+  const all = (await db.collectionGroup("canvasFeeds").get()).docs
+    .filter((d) => d.ref.parent.parent && d.ref.parent.parent.parent.id === "axisCalendar");
+  // Only premium beta's feeds: everyone else's are checked when they ask.
+  const premium = await premiumUids([...new Set(all.map((d) => d.ref.parent.parent.id))]);
+  const feeds = all.filter((d) => premium.has(d.ref.parent.parent.id));
+  let i = 0;
+  const worker = async () => {
+    while (i < feeds.length) {
+      const d = feeds[i++];
+      try {
+        await announce(await syncFeed(d.ref, d.data()));
+      } catch (e) {
+        logger.info("feed check failed", { feed: d.ref.path, message: e.message });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(5, feeds.length) }, worker));
+}
+
+// Canvas and Google Calendar share one scheduled job: Cloud Scheduler bills
+// per job, with three free. They run side by side, so a problem with one never
+// stops the other; the run still counts as failed if either did.
+exports.pollCalendars = onSchedule(
+  { schedule: "every 1 minutes", timeoutSeconds: 55, memory: "256MiB", retryCount: 0, maxInstances: 1, secrets: googleSecrets },
+  async () => {
+    const results = await Promise.allSettled([checkCanvasFeeds(), checkGoogleCalendars()]);
+    const failed = results.filter((r) => r.status === "rejected").map((r) => r.reason);
+    if (failed.length) throw new AggregateError(failed, failed.map((e) => (e && e.message) || String(e)).join("; "));
+  },
+);
 
 // ---------------------------------------------------------------- people: invitations and groups
 

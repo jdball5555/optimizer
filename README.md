@@ -45,7 +45,7 @@ lib/
   premium/             premium beta
   settings/            settings and feedback
 functions/
-  index.js             Canvas feeds and notifications
+  index.js             Canvas feeds, notifications and the every-minute calendar check
   google.js            Google Calendar sync
   people.js            invitations, groups, shared trips
   trips.js, places.js  flights, drive times, addresses
@@ -81,7 +81,7 @@ This project was built with AI-assisted development. I designed the app and dire
 
 ## Status
 
-**Current version: 1.0.2.** In active development. See the [changelog](CHANGELOG.md) for version history.
+**Current version: 1.0.3.** In active development. See the [changelog](CHANGELOG.md) for version history.
 
 ## License
 

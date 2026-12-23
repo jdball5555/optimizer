@@ -9,7 +9,7 @@
 //                                               lastSync, error), autoSync, and keepPast (below)
 //   axisCalendar/{uid}/events/{calendarKey|id}  every event from 6 weeks back to 6 months ahead
 //
-// Every minute pollGoogleCalendars checks each linked account with premium
+// Every minute pollCalendars (index.js) checks each linked account with premium
 // beta (Google Calendar is theirs). A check where
 // nothing changed costs one Firestore read per account and no writes.
 //
@@ -22,7 +22,6 @@ const crypto = require("crypto");
 const { eventDoc, signature, millis } = require("./google_events");
 const { getFirestore, FieldValue, FieldPath, Timestamp } = require("firebase-admin/firestore");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
-const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret, defineString } = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
 
@@ -559,24 +558,25 @@ exports.deleteGoogleEvent = onCall(withSecret, async (request) => {
 
 // ---------------------------------------------------------------- every minute
 
-exports.pollGoogleCalendars = onSchedule(
-  { schedule: "every 1 minutes", timeoutSeconds: 55, memory: "256MiB", retryCount: 0, maxInstances: 1, secrets: [CLIENT_SECRET] },
-  async () => {
-    const accounts = (await db.collectionGroup("googleAccounts").get()).docs
-      .filter((d) => d.ref.parent.parent && d.ref.parent.parent.parent.id === "optimizerSecrets" && !d.data().revoked);
-    // Only premium beta's accounts (Google Calendar is theirs), and not anyone
-    // who turned auto-sync off.
-    const premium = await premiumUids([...new Set(accounts.map((d) => d.ref.parent.parent.id))]);
-    const uids = [...premium];
-    const settings = new Map();
-    await Promise.all(uids.map(async (uid) => settings.set(uid, (await userDoc(uid).get()).data() || {})));
-    const due = accounts.filter((d) => premium.has(d.ref.parent.parent.id) && settings.get(d.ref.parent.parent.id).autoSync !== false);
-    await mapLimit(due, 5, async (d) => {
-      try {
-        await syncAccount(d.ref.parent.parent.id, d.ref, d.data(), { settings: settings.get(d.ref.parent.parent.id) });
-      } catch (e) {
-        logger.info("google sync failed", { account: d.ref.path, message: e.message });
-      }
-    });
-  },
-);
+/** Checks every linked account that's due. Run by pollCalendars (index.js),
+ * which needs googleSecrets for it; neither is a Cloud Function itself. */
+exports.checkGoogleCalendars = async () => {
+  const accounts = (await db.collectionGroup("googleAccounts").get()).docs
+    .filter((d) => d.ref.parent.parent && d.ref.parent.parent.parent.id === "optimizerSecrets" && !d.data().revoked);
+  // Only premium beta's accounts (Google Calendar is theirs), and not anyone
+  // who turned auto-sync off.
+  const premium = await premiumUids([...new Set(accounts.map((d) => d.ref.parent.parent.id))]);
+  const uids = [...premium];
+  const settings = new Map();
+  await Promise.all(uids.map(async (uid) => settings.set(uid, (await userDoc(uid).get()).data() || {})));
+  const due = accounts.filter((d) => premium.has(d.ref.parent.parent.id) && settings.get(d.ref.parent.parent.id).autoSync !== false);
+  await mapLimit(due, 5, async (d) => {
+    try {
+      await syncAccount(d.ref.parent.parent.id, d.ref, d.data(), { settings: settings.get(d.ref.parent.parent.id) });
+    } catch (e) {
+      logger.info("google sync failed", { account: d.ref.path, message: e.message });
+    }
+  });
+};
+
+exports.googleSecrets = [CLIENT_SECRET];

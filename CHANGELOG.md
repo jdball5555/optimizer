@@ -5,6 +5,17 @@ Versions follow [Semantic Versioning](https://semver.org): **major** for redesig
 
 The repository starts at v0.3.1. Earlier versions were released to the website before the project was in git, so they are listed here but have no tagged source.
 
+## [1.0.3] — 2026-12-23
+
+### Changed
+- Canvas and Google Calendar are checked by one scheduled job, `pollCalendars`, instead of one each, to stay within Cloud Scheduler's free tier. Both are still checked every minute, side by side, and a problem with one doesn't stop the other
+
+### Removed
+- The notification sent when a focus session reaches its goal with the app closed, and the every-minute job behind it. The Focus page still says so when it's open
+
+### Fixed
+- The version shown in the app, which still said 1.0.1
+
 ## [1.0.2] — 2026-11-25
 
 ### Changed
@@ -122,6 +133,8 @@ The repository starts at v0.3.1. Earlier versions were released to the website b
 ### Added
 - First version: Home dashboard, Google Calendar with a sideways week, Canvas calendar feeds with push notifications, the Axis Journal, and net worth from Asset Track
 
+[1.0.3]: https://github.com/jdball5555/optimizer/releases/tag/v1.0.3
+[1.0.2]: https://github.com/jdball5555/optimizer/releases/tag/v1.0.2
 [1.0.1]: https://github.com/jdball5555/optimizer/releases/tag/v1.0.1
 [1.0.0]: https://github.com/jdball5555/optimizer/releases/tag/v1.0.0
 [0.3.1]: https://github.com/jdball5555/optimizer/releases/tag/v0.3.1
